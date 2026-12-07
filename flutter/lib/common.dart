@@ -3339,6 +3339,7 @@ Widget buildErrorBanner(BuildContext context,
 
 String getDesktopTabLabel(String peerId, String alias) {
   String label = alias.isEmpty ? peerId : alias;
+  if (alias.isNotEmpty) return label;
   try {
     String peer = bind.mainGetPeerSync(id: peerId);
     Map<String, dynamic> config = jsonDecode(peer);
