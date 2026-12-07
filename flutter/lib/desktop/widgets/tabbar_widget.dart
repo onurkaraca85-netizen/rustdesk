@@ -147,6 +147,24 @@ class DesktopTabController {
     onRemoved?.call(index, key);
   }
 
+  void reorder(int oldIndex, int newIndex) {
+    if (!isDesktop) return;
+    final tabs = state.value.tabs;
+    if (oldIndex < 0 || oldIndex >= tabs.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= tabs.length || newIndex == oldIndex) {
+      return;
+    }
+    final selected = state.value.selected;
+    final selectedTab = selected < tabs.length ? tabs[selected] : null;
+    state.update((val) {
+      val!.tabs.insert(newIndex, val.tabs.removeAt(oldIndex));
+    });
+    if (selectedTab != null) {
+      jumpTo(state.value.tabs.indexOf(selectedTab), callOnSelected: false);
+    }
+  }
+
   /// For addTab, tabPage has not been initialized, set [callOnSelected] to false,
   /// and call [onSelected] at the end of initState
   bool jumpTo(int index, {bool callOnSelected = true}) {
@@ -556,6 +574,17 @@ class _DesktopTabState extends State<DesktopTab>
   }
 
   List<Widget> _tabWidgets = [];
+
+  // Tabs reordered by dragging keep the same length, so the cached page list
+  // must be rebuilt when its order no longer matches the tabs.
+  bool _isSamePageOrder() {
+    final tabs = state.value.tabs;
+    for (int i = 0; i < _tabWidgets.length; i++) {
+      if (!identical(_tabWidgets[i], tabs[i].page)) return false;
+    }
+    return true;
+  }
+
   Widget _buildPageView() {
     final child = Container(
         child: Obx(() => PageView(
@@ -572,7 +601,7 @@ class _DesktopTabState extends State<DesktopTab>
               /// to-do refactor, separate connection state and UI state for remote session.
               /// [workaround] PageView children need an immutable list, after it has been passed into PageView
               final tabLen = state.value.tabs.length;
-              if (tabLen == _tabWidgets.length) {
+              if (tabLen == _tabWidgets.length && _isSamePageOrder()) {
                 return _tabWidgets;
               } else if (_tabWidgets.isNotEmpty &&
                   tabLen == _tabWidgets.length + 1) {
@@ -979,8 +1008,74 @@ class _ListView extends StatelessWidget {
     }
   }
 
+  bool get _isReorderable =>
+      controller.tabType == DesktopTabType.remoteScreen ||
+      controller.tabType == DesktopTabType.viewCamera ||
+      controller.tabType == DesktopTabType.fileTransfer ||
+      controller.tabType == DesktopTabType.portForward ||
+      controller.tabType == DesktopTabType.terminal;
+
+  Widget _buildReorderable(BuildContext context) {
+    return Obx(() => ReorderableListView(
+        scrollController: state.value.scrollController,
+        scrollDirection: Axis.horizontal,
+        shrinkWrap: true,
+        physics: const BouncingScrollPhysics(),
+        buildDefaultDragHandles: false,
+        onReorder: controller.reorder,
+        children: state.value.tabs.asMap().entries.map((e) {
+          final index = e.key;
+          final tab = e.value;
+          final label = labelGetter == null
+              ? Rx<String>(tab.label)
+              : labelGetter!(tab.label);
+          final child = VisibilityDetector(
+            key: ValueKey(tab.key),
+            onVisibilityChanged: onVisibilityChanged,
+            child: _Tab(
+              key: ValueKey(tab.key),
+              index: index,
+              tabInfoKey: tab.key,
+              label: label,
+              tabType: controller.tabType,
+              selectedIcon: tab.selectedIcon,
+              unselectedIcon: tab.unselectedIcon,
+              closable: tab.closable,
+              selected: state.value.selected,
+              onClose: () {
+                if (tab.onTabCloseButton != null) {
+                  tab.onTabCloseButton!();
+                } else {
+                  controller.remove(index);
+                }
+              },
+              onTap: () {
+                controller.jumpTo(index);
+                tab.onTap?.call();
+              },
+              tabBuilder: tabBuilder,
+              tabMenuBuilder: tabMenuBuilder,
+              maxLabelWidth: maxLabelWidth,
+              selectedTabBackgroundColor: selectedTabBackgroundColor ??
+                  MyTheme.tabbar(context).selectedTabBackgroundColor,
+              unSelectedTabBackgroundColor: unSelectedTabBackgroundColor,
+              selectedBorderColor: selectedBorderColor,
+            ),
+          );
+          return ReorderableDragStartListener(
+            key: ObjectKey(tab),
+            index: index,
+            child: GestureDetector(
+              onPanStart: (e) {},
+              child: child,
+            ),
+          );
+        }).toList()));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_isReorderable) return _buildReorderable(context);
     return Obx(() => ListView(
         controller: state.value.scrollController,
         scrollDirection: Axis.horizontal,
